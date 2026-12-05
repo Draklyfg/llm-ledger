@@ -1,0 +1,9 @@
+timestamp,provider,model,input_tokens,output_tokens,cached_tokens,key_label,note
+2026-12-01T09:14:00Z,openai,gpt-4o,182340,42110,60000,work,support inbox summariser
+2026-12-01T15:40:00Z,anthropic,claude-sonnet-4-5,96400,28750,0,work,code review pass
+2026-12-02T08:05:00Z,deepseek,deepseek-chat,1250000,310000,900000,side-project,batch translation job
+2026-12-02T11:22:00Z,google,gemini-2.5-flash,540800,96300,0,work,document tagging
+2026-12-03T10:31:00Z,xai,grok-4,45200,12800,0,personal,research questions
+2026-12-03T19:48:00Z,openai,gpt-4o-mini,2210000,480000,1500000,side-project,log classifier
+2026-12-04T07:15:00Z,anthropic,claude-haiku-4-5,388000,54200,120000,work,chat triage
+2026-12-04T13:02:00Z,mistral,mistral-large,76400,19800,0,personal,trying a new provider
