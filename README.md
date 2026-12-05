@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/Draklyfg/llm-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/Draklyfg/llm-ledger/actions/workflows/ci.yml)
 
+**English** | [简体中文](README.zh-CN.md)
+
 Track API usage and cost across multiple LLM providers in one local ledger.
 
 `llm-ledger` is a small command-line tool that records token usage from any
@@ -32,10 +34,11 @@ the machine.
 - **Idempotent imports.** Every imported row is hashed on its content;
   re-importing the same file adds nothing. Malformed rows are rejected
   with a per-row report instead of aborting the import.
-- **Budgets.** Set a monthly budget globally or per provider. `summary`
-  and `check` warn at 80% and fail loudly once a budget is exceeded.
-- **Exports** to CSV and JSONL in the same format the importer accepts,
-  so exports round-trip losslessly.
+- **Budgets, before the bill surprises you.** Set a monthly budget
+  globally or per provider. `summary` and `check` start warning at 80%
+  and fail loudly once you are over.
+- **Round-trip exports.** Dump the ledger to CSV or JSONL — the same
+  format the importer accepts, so an export can be re-imported as-is.
 
 ## Install
 
