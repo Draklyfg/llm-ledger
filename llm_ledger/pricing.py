@@ -12,7 +12,8 @@ at the regular input price.
 from __future__ import annotations
 
 import json
-from decimal import ROUND_HALF_UP, Decimal
+import re
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from importlib import resources
 from pathlib import Path
 
@@ -20,16 +21,43 @@ MICRO_PER_DOLLAR = Decimal(1_000_000)
 TOKENS_PER_UNIT = Decimal(1_000_000)
 
 
+def _price_value(key: str, field: str, raw: dict) -> Decimal:
+    if field not in raw:
+        raise ValueError(f"price for {key!r} is missing {field!r}")
+    try:
+        value = Decimal(str(raw[field]))
+    except InvalidOperation:
+        raise ValueError(
+            f"price for {key!r} has a non-numeric {field}: {raw[field]!r}"
+        ) from None
+    if not value.is_finite() or value < 0:
+        raise ValueError(
+            f"price for {key!r} has an invalid {field}: {raw[field]!r} "
+            "(prices must be finite and not negative)")
+    return value
+
+
 class PriceTable:
     def __init__(self, data: dict):
+        if not isinstance(data, dict):
+            raise ValueError(
+                "price table must be a JSON object with 'as_of' and 'models'")
+        models = data.get("models", {})
+        if not isinstance(models, dict):
+            raise ValueError("price table 'models' must be an object "
+                             "mapping 'provider/model' to prices")
         self.as_of: str = data.get("as_of", "unknown")
         self.models: dict[str, dict[str, Decimal | None]] = {}
-        for key, raw in data.get("models", {}).items():
+        for key, raw in models.items():
+            if not isinstance(raw, dict):
+                raise ValueError(
+                    f"price for {key!r} must be an object with "
+                    "'input' and 'output'")
             self.models[key] = {
-                "input": Decimal(str(raw["input"])),
-                "output": Decimal(str(raw["output"])),
+                "input": _price_value(key, "input", raw),
+                "output": _price_value(key, "output", raw),
                 "cached_input": (
-                    Decimal(str(raw["cached_input"]))
+                    _price_value(key, "cached_input", raw)
                     if raw.get("cached_input") is not None
                     else None
                 ),
@@ -94,10 +122,23 @@ def format_money(micro: int) -> str:
     return f"${dollars.quantize(Decimal('0.0001'))}"
 
 
+_AMOUNT_RE = re.compile(r"^\$?\d+(\.\d+)?$")
+
+
 def parse_money_to_micro(text: str) -> int:
-    """Parse a user amount like ``50`` or ``12.50`` into micro-dollars."""
-    value = Decimal(text.strip().lstrip("$"))
-    if value < 0:
-        raise ValueError("amount must not be negative")
+    """Parse a user amount like ``50`` or ``12.50`` into micro-dollars.
+
+    Only plain decimal notation is accepted. ``Decimal`` alone would
+    also swallow ``NaN``, ``Infinity`` and ``1e3``, and its failures
+    surface as ``decimal.InvalidOperation`` instead of a readable
+    error, so the shape is checked first.
+    """
+    cleaned = text.strip()
+    if not _AMOUNT_RE.match(cleaned):
+        raise ValueError(
+            f"invalid amount: {text!r} (expected something like 50 or 12.50)")
+    value = Decimal(cleaned.lstrip("$"))
     micro = (value * MICRO_PER_DOLLAR).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if micro > 2**63 - 1:
+        raise ValueError(f"amount is too large: {text!r}")
     return int(micro)
