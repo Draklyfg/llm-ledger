@@ -56,10 +56,22 @@ def default_db_path() -> Path:
     return root / "llm-ledger" / "ledger.db"
 
 
+def _escape_field(text: str) -> str:
+    """Escape the hash delimiter so field boundaries stay unambiguous.
+
+    Without this, provider "a|b" with model "c" and provider "a" with
+    model "b|c" would produce the same canonical string and the second
+    row would be silently dropped as a duplicate. Fields containing
+    neither character keep their previous canonical form, so hashes of
+    existing rows are unchanged.
+    """
+    return text.replace("\\", "\\\\").replace("|", "\\|")
+
+
 def row_hash(ts: str, provider: str, model: str, input_tokens: int,
              output_tokens: int, cached_tokens: int, key_label: str,
              note: str) -> str:
-    canonical = "|".join([
+    canonical = "|".join(_escape_field(part) for part in [
         ts, provider.lower(), model, str(input_tokens), str(output_tokens),
         str(cached_tokens), key_label, note,
     ])
@@ -78,8 +90,17 @@ class Entry:
     note: str = ""
 
 
-def validate_entry(raw: dict) -> Entry:
+# Largest integer SQLite can store; bigger token counts are rejected
+# with a readable error instead of an OverflowError at insert time.
+MAX_SQLITE_INT = 2**63 - 1
+
+
+def validate_entry(raw: dict, *, require_timestamp: bool = False) -> Entry:
     """Validate one raw mapping (from CLI flags or an import row)."""
+    if not isinstance(raw, dict):
+        raise ValueError(
+            "row is not an object with named fields "
+            "(expected timestamp, provider, model, input_tokens, ...)")
     provider = str(raw.get("provider") or "").strip()
     model = str(raw.get("model") or "").strip()
     if not provider:
@@ -99,6 +120,8 @@ def validate_entry(raw: dict) -> Entry:
             raise ValueError(f"{name} is not an integer: {value!r}") from None
         if number < 0:
             raise ValueError(f"{name} must not be negative")
+        if number > MAX_SQLITE_INT:
+            raise ValueError(f"{name} is too large: {number}")
         return number
 
     input_tokens = _tokens("input_tokens", required=True)
@@ -106,6 +129,11 @@ def validate_entry(raw: dict) -> Entry:
     cached_tokens = _tokens("cached_tokens", required=False)
     if cached_tokens > input_tokens:
         raise ValueError("cached_tokens exceeds input_tokens")
+    if require_timestamp and not str(raw.get("timestamp") or "").strip():
+        # Imported rows must carry their own timestamp. Defaulting to
+        # "now" would make the content hash change on every import,
+        # silently breaking the idempotency imports promise.
+        raise ValueError("missing timestamp")
     ts = parse_timestamp(str(raw["timestamp"]) if raw.get("timestamp") else None)
     return Entry(
         ts=ts,
@@ -171,7 +199,7 @@ class Ledger:
         result = Ledger.ImportResult()
         for index, raw in enumerate(rows, start=1):
             try:
-                entry = validate_entry(raw)
+                entry = validate_entry(raw, require_timestamp=True)
             except ValueError as exc:
                 result.errors.append(f"row {index}: {exc}")
                 continue
@@ -190,7 +218,7 @@ class Ledger:
         if fmt == "jsonl":
             rows: list[dict] = []
             errors: list[str] = []
-            with path.open("r", encoding="utf-8") as fh:
+            with path.open("r", encoding="utf-8-sig") as fh:
                 for lineno, line in enumerate(fh, start=1):
                     line = line.strip()
                     if not line:
