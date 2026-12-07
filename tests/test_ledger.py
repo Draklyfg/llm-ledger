@@ -146,6 +146,64 @@ def test_export_round_trip(ledger, tmp_path):
         other.close()
 
 
+def test_import_jsonl_non_object_rows_are_per_row_errors(ledger, tmp_path):
+    # Regression: a JSONL line that parses as JSON but is not an object
+    # (42, "text", [..], null) used to crash the whole import with an
+    # AttributeError, losing the valid rows too.
+    path = tmp_path / "nonobj.jsonl"
+    path.write_text(
+        "42\n\"hello\"\n[1, 2]\nnull\n" + json.dumps(make_raw()) + "\n",
+        encoding="utf-8",
+    )
+    result = ledger.import_file(path, "jsonl")
+    assert result.added == 1
+    assert len(result.errors) == 4
+    assert all(e.startswith("row ") for e in result.errors)
+
+
+def test_import_rows_must_carry_a_timestamp(ledger):
+    # Regression: an imported row without a timestamp defaulted to the
+    # current time, so its content hash changed between imports and the
+    # same file imported twice added the row twice.
+    raw = make_raw()
+    del raw["timestamp"]
+    result = ledger.import_rows([raw])
+    assert result.added == 0
+    assert len(result.errors) == 1 and "timestamp" in result.errors[0]
+    # Manual validation (the add command) still defaults to now.
+    assert validate_entry(raw) is not None
+
+
+def test_import_hash_delimiter_collision(ledger):
+    # Regression: the content hash joined fields with "|", so distinct
+    # rows whose fields contained "|" in different places collided and
+    # the second row was silently dropped as a duplicate.
+    rows = [
+        make_raw(provider="a|b", model="c"),
+        make_raw(provider="a", model="b|c"),
+    ]
+    result = ledger.import_rows(rows)
+    assert (result.added, result.duplicates) == (2, 0)
+    again = ledger.import_rows(rows)
+    assert (again.added, again.duplicates) == (0, 2)
+
+
+def test_import_jsonl_with_bom(ledger, tmp_path):
+    # Regression: CSV imports tolerated a UTF-8 BOM but JSONL imports
+    # rejected the first row because of it.
+    path = tmp_path / "bom.jsonl"
+    path.write_bytes(b"\xef\xbb\xbf" + (json.dumps(make_raw()) + "\n").encode("utf-8"))
+    result = ledger.import_file(path, "jsonl")
+    assert result.added == 1 and not result.errors
+
+
+def test_validate_entry_rejects_oversized_token_counts():
+    with pytest.raises(ValueError, match="too large"):
+        validate_entry(make_raw(input_tokens=2**63))
+    with pytest.raises(ValueError):
+        validate_entry([1, 2, 3])  # not a mapping at all
+
+
 def test_budget_spend_uses_current_month(ledger, table):
     ledger.import_rows([make_raw(timestamp=current_month_ts(), input_tokens=1_000_000,
                                  output_tokens=0)])
