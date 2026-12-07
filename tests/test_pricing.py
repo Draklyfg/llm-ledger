@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from llm_ledger.pricing import PriceTable, cost_micro, format_money, parse_money_to_micro
 
 PRICE = {"input": Decimal("2.50"), "output": Decimal("10.00"), "cached_input": Decimal("1.25")}
@@ -50,6 +52,33 @@ def test_price_table_lookup_and_override(table):
         "models": {"openai/gpt-4o": {"input": "9.99", "output": "9.99"}},
     })
     assert table.lookup("openai", "gpt-4o")["input"] == Decimal("9.99")
+
+
+def test_parse_money_rejects_non_plain_amounts():
+    # Regression: Decimal() alone accepts "NaN"/"Infinity"/"1e3" and
+    # fails on "1,000"/"abc" with decimal.InvalidOperation, which the
+    # CLI did not catch — users saw a traceback instead of an error.
+    for bad in ["NaN", "Infinity", "-Infinity", "1e3", "1,000", "abc", "",
+                "-5", "$", "12.50.1"]:
+        with pytest.raises(ValueError):
+            parse_money_to_micro(bad)
+    with pytest.raises(ValueError):
+        parse_money_to_micro("99999999999999999999")  # beyond SQLite range
+
+
+def test_price_table_rejects_malformed_data():
+    # Regression: malformed override files raised KeyError /
+    # AttributeError / InvalidOperation out of PriceTable.
+    with pytest.raises(ValueError):
+        PriceTable([1, 2, 3])
+    with pytest.raises(ValueError):
+        PriceTable({"models": {"x/y": {"output": "1.0"}}})  # missing input
+    with pytest.raises(ValueError):
+        PriceTable({"models": {"x/y": {"input": "soon", "output": "1.0"}}})
+    with pytest.raises(ValueError):
+        PriceTable({"models": {"x/y": {"input": "-1", "output": "1.0"}}})
+    with pytest.raises(ValueError):
+        PriceTable({"models": {"x/y": "not an object"}})
 
 
 def test_builtin_table_has_multiple_providers(table):
