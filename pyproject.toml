@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-ledger"
-version = "0.1.0"
+version = "0.1.1"
 description = "Track API usage and cost across multiple LLM providers in one local ledger."
 readme = "README.md"
 license = { text = "MIT" }
