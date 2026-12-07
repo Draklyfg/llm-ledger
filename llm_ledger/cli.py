@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -187,9 +188,29 @@ def cmd_summary(args, ledger: Ledger, table: PriceTable) -> int:
     return budget_exit_code(results)
 
 
+def resolve_provider_scope(ledger: Ledger, name: str) -> str:
+    """Canonical budget scope for a provider name.
+
+    Provider budgets are matched case-insensitively (spend reporting
+    already compares providers that way), so ``OpenAI`` and ``openai``
+    must not become two separate budgets, and removing with different
+    casing must still find the budget. An existing scope keeps its
+    stored spelling; new scopes are stored lowercased. The name
+    ``global`` is reserved for the global budget.
+    """
+    wanted = name.strip()
+    if wanted.lower() == "global":
+        raise ValueError(
+            "'global' is the global budget scope; use --global for it")
+    for scope, _limit in ledger.list_budgets():
+        if scope.lower() == wanted.lower():
+            return scope
+    return wanted.lower()
+
+
 def cmd_budget(args, ledger: Ledger, table: PriceTable) -> int:
     if args.budget_command == "set":
-        scope = "global" if args.global_scope else args.provider
+        scope = "global" if args.global_scope else resolve_provider_scope(ledger, args.provider)
         limit = parse_money_to_micro(args.amount)
         ledger.set_budget(scope, limit)
         print(f"budget set: {scope} monthly limit {format_money(limit)}")
@@ -202,7 +223,7 @@ def cmd_budget(args, ledger: Ledger, table: PriceTable) -> int:
             print(f"{scope}: {format_money(limit)} per month")
         return 0
     if args.budget_command == "remove":
-        scope = "global" if args.global_scope else args.provider
+        scope = "global" if args.global_scope else resolve_provider_scope(ledger, args.provider)
         if ledger.remove_budget(scope):
             print(f"budget removed: {scope}")
             return 0
@@ -262,12 +283,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         table = load_price_table(args.prices_file)
         ledger = Ledger(db_path)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
         return HANDLERS[args.command](args, ledger, table)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, sqlite3.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
