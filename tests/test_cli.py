@@ -92,6 +92,39 @@ def test_summary_fully_unpriced_group_has_no_fake_zero(tmp_path, capsys):
     assert "unpriced" in group_line and "$" not in group_line
 
 
+def test_cli_errors_are_clean_exit_2(tmp_path, capsys):
+    # Regression: several failure modes used to escape main() as
+    # tracebacks (decimal.InvalidOperation, OverflowError, KeyError
+    # from a malformed prices file, sqlite3 errors on a corrupt db).
+    db = tmp_path / "cli.db"
+    assert run(db, "budget", "set", "--global", "--amount", "NaN") == 2
+    assert run(db, "budget", "set", "--global", "--amount", "abc") == 2
+    assert run(db, "add", "--provider", "openai", "--model", "gpt-4o",
+               "--input-tokens", str(2**63), "--output-tokens", "1") == 2
+    bad_prices = tmp_path / "bad.json"
+    bad_prices.write_text('{"models": {"x/y": {"output": "1.0"}}}', encoding="utf-8")
+    assert main(["--db", str(db), "--prices-file", str(bad_prices), "prices"]) == 2
+    corrupt = tmp_path / "corrupt.db"
+    corrupt.write_bytes(b"this is not sqlite at all" * 10)
+    assert run(corrupt, "summary") == 2
+    err = capsys.readouterr().err
+    assert "error:" in err and "Traceback" not in err
+
+
+def test_budget_provider_scope_is_case_insensitive(tmp_path, capsys):
+    # Regression: a budget set as "OpenAI" could not be removed as
+    # "openai", and the two spellings could coexist as two budgets.
+    db = tmp_path / "cli.db"
+    assert run(db, "budget", "set", "--provider", "OpenAI", "--amount", "10") == 0
+    assert run(db, "budget", "set", "--provider", "openai", "--amount", "20") == 0
+    assert run(db, "budget", "list") == 0
+    out = capsys.readouterr().out
+    assert out.count("per month") == 1 and "$20.0000" in out
+    assert run(db, "budget", "remove", "--provider", "OPENAI") == 0
+    # "global" is a reserved scope name, not a provider.
+    assert run(db, "budget", "set", "--provider", "global", "--amount", "5") == 2
+
+
 def test_import_and_export_via_cli(tmp_path, capsys):
     db = tmp_path / "cli.db"
     src = tmp_path / "in.jsonl"
